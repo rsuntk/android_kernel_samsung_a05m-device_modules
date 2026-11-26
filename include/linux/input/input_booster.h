@@ -28,7 +28,7 @@
 #define ITAG	" [Input Booster] "
 #endif
 
-#ifdef DEBUG
+#if IS_ENABLED(CONFIG_MTK_DRIVER_LOGGER)
 #define pr_booster(format, ...) { \
 	if (debug_flag) \
 		printk(ITAG format, ## __VA_ARGS__); \

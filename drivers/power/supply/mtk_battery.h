@@ -16,6 +16,7 @@
 #include <linux/sysfs.h>
 #include <linux/wait.h>
 #include <linux/ktime.h>
+#include <linux/kconfig.h>
 #include <linux/ctype.h>
 #include "mtk_gauge.h"
 #include "mtk_battery_daemon.h"
@@ -49,7 +50,7 @@
 
 #define BMLOG_DEFAULT_LEVEL BMLOG_DEBUG_LEVEL
 
-static bool bm_logging_enabled = false;
+#define bm_logging_enabled IS_ENABLED(CONFIG_MTK_DRIVER_LOGGER)
 
 #define bm_err(gm, fmt, args...)   \
 do {\

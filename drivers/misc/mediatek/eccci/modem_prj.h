@@ -27,7 +27,9 @@
 #include <linux/irq.h>
 #include <linux/interrupt.h>
 
-//#define DEBUG_MODEM_IF
+#if IS_ENABLED(CONFIG_MTK_DRIVER_LOGGER)
+#define DEBUG_MODEM_IF
+#endif
 
 #ifdef DEBUG_MODEM_IF
 #if 1

@@ -38,9 +38,7 @@
 
 extern int chr_get_debug_level(void);
 
-#define MTK_BATT_DEBUG 0
-
-#if MTK_BATT_DEBUG
+#if IS_ENABLED(CONFIG_MTK_DRIVER_LOGGER)
 #define chr_err(fmt, args...)					\
 do {								\
 	if (chr_get_debug_level() >= CHRLOG_ERROR_LEVEL) {	\
