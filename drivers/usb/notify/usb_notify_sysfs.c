@@ -221,9 +221,6 @@ static ssize_t disable_store(
 			ret = param;
 		} else {
 			if (param != -EEXIST) {
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-				udev->first_restrict = false;
-#endif
 				udev->set_disable(udev, param);
 			}
 			strncpy(udev->disable_state_cmd,
@@ -882,71 +879,41 @@ static ssize_t whitelist_for_mdm_store(
 	if (sret != 1)
 		goto error1;
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	if (!strncmp(buf, "VPID:", ALLOWLIST_PREFIX_SIZE)) {
+	unl_info("allowlist_for_mdm_store interface buf=%s\n", disable);
 
-		unl_info("allowlist_for_mdm_store VID, PID buf=%s\n", disable);	
+	/* To active displayport, hub class must be enabled */
+	if (size > MAX_WHITELIST_STR_LEN) {
+		unl_err("allowlist_for_mdm_store size(%zu) is invalid.\n", size);
+		goto error1;
+	}
 
-		if (size >= MAX_ALLOWLIST_BUFFER) {
-			unl_err("allowlist_for_lockscreen size(%zu) is invalid.\n", size);
-			goto error1;
-		}
+	init_usb_whitelist_array(udev->whitelist_array_for_mdm);
 
-		mutex_lock(&udev->lockscreen_enabled_lock);
-		init_usb_whitelist_array_for_id(udev->allowlist_array_lockscreen_enabled_id,
-			MAX_ALLOWLIST_DEVICE_BUFFER_INDEX);
-		
-		valid_whilelist_count =	set_usb_allowlist_array_for_id
-			(buf+ALLOWLIST_PREFIX_SIZE, udev->allowlist_array_lockscreen_enabled_id);	
-
-		// for furture use ex:) show function
-		strncpy(udev->allowlist_str_lockscreen_enabled_id,
-			disable, sizeof(udev->allowlist_str_lockscreen_enabled_id)-1);
-		mutex_unlock(&udev->lockscreen_enabled_lock);
-
-		ret = size;
-
-		unl_info("%s vpid allowlist update done!\n", __func__);
-	} else {
-#endif
-		unl_info("allowlist_for_mdm_store interface buf=%s\n", disable);	
-
-		/* To active displayport, hub class must be enabled */
-		if (size > MAX_WHITELIST_STR_LEN) {
-			unl_err("allowlist_for_mdm_store size(%zu) is invalid.\n", size);
-			goto error1;
-		}
-
-		init_usb_whitelist_array(udev->whitelist_array_for_mdm);
-
-		if (!strncmp(buf, "ABL", 3)) {
+	if (!strncmp(buf, "ABL", 3)) {
+		udev->whitelist_array_for_mdm[U_CLASS_HUB] = 1;
+		mdm_disable = NOTIFY_MDM_TYPE_ON;
+	} else if (!strncmp(buf, "OFF", 3))
+		mdm_disable = NOTIFY_MDM_TYPE_OFF;
+	else {
+		valid_whilelist_count = set_usb_allowlist_array
+			(buf, udev->whitelist_array_for_mdm);
+		if (valid_whilelist_count > 0) {
 			udev->whitelist_array_for_mdm[U_CLASS_HUB] = 1;
 			mdm_disable = NOTIFY_MDM_TYPE_ON;
-		} else if (!strncmp(buf, "OFF", 3))
+		} else
 			mdm_disable = NOTIFY_MDM_TYPE_OFF;
-		else {
-			valid_whilelist_count = set_usb_allowlist_array
-				(buf, udev->whitelist_array_for_mdm);
-			if (valid_whilelist_count > 0) {
-				udev->whitelist_array_for_mdm[U_CLASS_HUB] = 1;
-				mdm_disable = NOTIFY_MDM_TYPE_ON;
-			} else
-				mdm_disable = NOTIFY_MDM_TYPE_OFF;
-		}
-
-		strncpy(udev->whitelist_str,
-		disable, sizeof(udev->whitelist_str)-1);
-
-		if (udev->set_mdm) {
-			udev->set_mdm(udev, mdm_disable);
-			ret = size;
-		} else {
-			unl_err("set_mdm func is NULL\n");
-			ret = -EINVAL;
-		}
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
 	}
-#endif
+
+	strncpy(udev->whitelist_str,
+	disable, sizeof(udev->whitelist_str)-1);
+
+	if (udev->set_mdm) {
+		udev->set_mdm(udev, mdm_disable);
+		ret = size;
+	} else {
+		unl_err("set_mdm func is NULL\n");
+		ret = -EINVAL;
+	}
 error1:
 	kfree(disable);
 error:
@@ -1237,24 +1204,6 @@ static ssize_t lpm_charging_type_done_show(struct device *dev,
 }
 #endif
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-static const char *lock_string(enum usb_lock_state lock_state)
-{
-	switch (lock_state) {
-	case USB_NOTIFY_INIT_STATE:
-		return "init";
-	case USB_NOTIFY_UNLOCK:
-		return "unlock";
-	case USB_NOTIFY_LOCK_USB_WORK:
-		return "usb work lock";
-	case USB_NOTIFY_LOCK_USB_RESTRICT:
-		return "usb restrict lock";
-	default:
-		return "undefined";
-	}
-}
-#endif
-
 static ssize_t usb_sl_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
@@ -1279,9 +1228,6 @@ static ssize_t usb_sl_store(
 	struct usb_notify_dev *udev = (struct usb_notify_dev *)
 		dev_get_drvdata(dev);
 	unsigned long secure_lock = 0;
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	unsigned long prev_secure_lock = 0;
-#endif
 	int sret = -EINVAL;
 	size_t ret = -ENOMEM;
 
@@ -1294,46 +1240,18 @@ static ssize_t usb_sl_store(
 		goto error;
 	}
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	unl_info("%s before secure_lock = %s first_restrict = %d +\n",
-		__func__, lock_string(udev->secure_lock), udev->first_restrict);
-#else
 	unl_info("%s before secure_lock = %lu +\n",
 		__func__, udev->secure_lock);
-#endif
 
 	sret = sscanf(buf, "%lu", &secure_lock);
 	if (sret != 1)
 		goto error;
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	prev_secure_lock = udev->secure_lock;
-#endif
 	udev->secure_lock = secure_lock;
 	udev->set_lock_state(udev);
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	if (prev_secure_lock == USB_NOTIFY_INIT_STATE
-			&& secure_lock == USB_NOTIFY_LOCK_USB_RESTRICT) {
-		if (udev->set_disable) {
-			udev->set_disable(udev, NOTIFY_BLOCK_TYPE_ALL);
-			udev->first_restrict = true;
-		}
-	} else if (udev->first_restrict && prev_secure_lock == USB_NOTIFY_LOCK_USB_RESTRICT
-				&& (secure_lock == USB_NOTIFY_UNLOCK
-						|| secure_lock == USB_NOTIFY_LOCK_USB_WORK)) {
-		if (udev->set_disable) {
-			udev->set_disable(udev, NOTIFY_BLOCK_TYPE_NONE);
-			udev->first_restrict = false;
-		}
-	}
-
-	unl_info("%s after secure_lock = %s -\n",
-		__func__, lock_string(udev->secure_lock));
-#else
 	unl_info("%s after secure_lock = %lu -\n",
 		__func__, udev->secure_lock);
-#endif
 	ret = size;
 
 error:
@@ -1413,10 +1331,6 @@ int usb_notify_dev_register(struct usb_notify_dev *udev)
 		if (ret < 0)
 			return ret;
 	}
-
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	mutex_init(&udev->lockscreen_enabled_lock);
-#endif
 
 	udev->index = atomic_inc_return(&usb_notify_data.device_count);
 	udev->dev = device_create(usb_notify_data.usb_notify_class, NULL,

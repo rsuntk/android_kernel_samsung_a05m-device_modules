@@ -722,34 +722,6 @@ err:
 	return ret;
 }
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-static int check_time_secure_restrict_cond(struct usb_notify *u_notify, unsigned long event)
-{
-	int ret = 0;
-#ifdef CONFIG_USB_NOTIFY_JDM
-	return 1;
-#endif
-	if (!u_notify) {
-		unl_err("u_notify is null\n");
-		goto err;
-	}
-
-	if (check_event_type(event) & NOTIFY_EVENT_NEED_CLIENT) {
-		if (u_notify->gadget_status.usb_cable_connect) {
-			if (u_notify->typec_status.pd
-					&& u_notify->typec_status.usb_comm_capable != USB_NOTIFY_NO_COMM_CAPABLE)
-				ret = 1;
-			else if (!u_notify->typec_status.pd)
-				ret = 1;
-		}
-	} else if (check_event_type(event) & NOTIFY_EVENT_NEED_HOST) {
-		ret = 1;
-	}
-err:
-	return ret;
-}
-#endif
-
 int do_notify_blockstate(struct otg_notify *n, unsigned long event,
 					int type, int enable)
 {
@@ -762,12 +734,6 @@ int do_notify_blockstate(struct otg_notify *n, unsigned long event,
 		break;
 	case NOTIFY_EVENT_SMARTDOCK_USB:
 	case NOTIFY_EVENT_VBUS:
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-		if (enable && (u_notify->lock_state == USB_NOTIFY_LOCK_USB_RESTRICT)) {
-			if (check_time_secure_restrict_cond(u_notify, event))
-				send_usb_restrict_uevent(USB_TIME_SECURE_RESTRICTED);
-		}
-#endif
 		if (enable)
 			if (n->set_chg_current)
 				n->set_chg_current(NOTIFY_USB_CONFIGURED);
@@ -784,10 +750,6 @@ int do_notify_blockstate(struct otg_notify *n, unsigned long event,
 			unl_err("This model doesn't support usb host\n");
 			goto skip;
 		}
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-		if (enable && (u_notify->lock_state == USB_NOTIFY_LOCK_USB_RESTRICT))
-			send_usb_restrict_uevent(USB_TIME_SECURE_RESTRICTED);
-#endif
 		if (enable)
 			host_state_notify(&u_notify->ndev, NOTIFY_HOST_BLOCK);
 		else
@@ -828,10 +790,6 @@ static void update_cable_status(struct otg_notify *n, unsigned long event,
 			u_notify->c_type = NOTIFY_EVENT_NONE;
 			u_notify->c_status = (start) ?
 				NOTIFY_EVENT_DISABLING : NOTIFY_EVENT_DISABLED;
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-			if (!start)
-				send_usb_restrict_uevent(USB_SECURE_RELEASE);
-#endif
 		}
 	}
 }
@@ -847,15 +805,6 @@ static void reserve_state_check(struct work_struct *work)
 	unsigned long state = 0;
 
 	unl_info("%s +\n", __func__);
-
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	/* We can wait up to two minutes. */
-	wait_event_interruptible(u_noti->init_delay,
-		(u_noti->lock_state != USB_NOTIFY_INIT_STATE
-			|| u_noti->b_delay.reserve_state == NOTIFY_EVENT_VBUS));
-
-	unl_info("%s after wait\n", __func__);
-#endif
 
 	if (u_noti->o_notify->booting_delay_sync_usb) {
 		unl_info("%s wait dwc3 probe done -\n", __func__);
@@ -886,12 +835,7 @@ static void reserve_state_check(struct work_struct *work)
 
 	notify_event_unlock(u_noti, NOTIFY_EVENT_STATE);
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	if (!u_noti->skip_possible_usb)
-		send_external_notify(EXTERNAL_NOTIFY_POSSIBLE_USB, 1);
-#else
 	send_external_notify(EXTERNAL_NOTIFY_POSSIBLE_USB, 1);
-#endif
 
 	unl_info("%s -\n", __func__);
 }
@@ -936,136 +880,6 @@ static int set_notify_disable(struct usb_notify_dev *udev, int disable)
 
 	u_notify->disable_state = disable;
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	switch (disable) {
-	case NOTIFY_BLOCK_TYPE_ALL:
-		send_external_notify(EXTERNAL_NOTIFY_HOSTBLOCK_EARLY, 1);
-		if (is_host_cable_enable(n) ||
-			is_client_cable_enable(n)) {
-			unl_info("%s event=%s(%lu) disable\n", __func__,
-				event_string(VIRT_EVENT(u_notify->c_type)),
-					VIRT_EVENT(u_notify->c_type));
-			send_otg_notify(n, VIRT_EVENT(u_notify->c_type), 0);
-			if (u_notify->lock_state == USB_NOTIFY_LOCK_USB_RESTRICT) {
-				if (check_time_secure_restrict_cond(u_notify, u_notify->c_type))
-					send_usb_restrict_uevent(USB_TIME_SECURE_RESTRICTED);
-			}
-		}
-
-		send_otg_notify(n, NOTIFY_EVENT_ALL_DISABLE, 1);
-
-		usb_notify = NOTIFY_EVENT_ALL_DISABLE;
-		usb_notify_state = NOTIFY_EVENT_BLOCKED;
-		store_usblog_notify(NOTIFY_EVENT,
-			(void *)&usb_notify, (void *)&usb_notify_state);
-
-		if (n->booting_delay_sec)
-			u_notify->skip_possible_usb = 1;
-		wake_up_interruptible(&u_notify->init_delay);
-		break;
-	case NOTIFY_BLOCK_TYPE_HOST:
-		send_external_notify(EXTERNAL_NOTIFY_HOSTBLOCK_EARLY, 1);
-		if (is_host_cable_enable(n)) {
-
-			unl_info("%s event=%s(%lu) disable\n", __func__,
-				event_string(VIRT_EVENT(u_notify->c_type)),
-					VIRT_EVENT(u_notify->c_type));
-
-			send_otg_notify(n, VIRT_EVENT(u_notify->c_type), 0);
-		}
-
-		send_otg_notify(n, NOTIFY_EVENT_HOST_DISABLE, 1);
-
-		usb_notify = NOTIFY_EVENT_HOST_DISABLE;
-		usb_notify_state = NOTIFY_EVENT_BLOCKED;
-		store_usblog_notify(NOTIFY_EVENT,
-			(void *)&usb_notify, (void *)&usb_notify_state);
-
-		if (!is_client_cable_block(n))
-			goto skip;
-
-		unl_info("%s event=%s(%lu) enable\n", __func__,
-			event_string(VIRT_EVENT(u_notify->c_type)),
-				VIRT_EVENT(u_notify->c_type));
-
-		send_otg_notify(n, VIRT_EVENT(u_notify->c_type), 1);
-		break;
-	case NOTIFY_BLOCK_TYPE_CLIENT:
-		if (is_client_cable_enable(n)) {
-
-			unl_info("%s event=%s(%lu) disable\n", __func__,
-				event_string(VIRT_EVENT(u_notify->c_type)),
-					VIRT_EVENT(u_notify->c_type));
-
-			send_otg_notify(n, VIRT_EVENT(u_notify->c_type), 0);
-		}
-
-		send_otg_notify(n, NOTIFY_EVENT_CLIENT_DISABLE, 1);
-
-		usb_notify = NOTIFY_EVENT_CLIENT_DISABLE;
-		usb_notify_state = NOTIFY_EVENT_BLOCKED;
-		store_usblog_notify(NOTIFY_EVENT,
-			(void *)&usb_notify, (void *)&usb_notify_state);
-
-		if (!is_host_cable_block(n))
-			goto skip;
-
-		if (n->unsupport_host)
-			goto skip;
-
-		unl_info("%s event=%s(%lu) enable\n", __func__,
-			event_string(VIRT_EVENT(u_notify->c_type)),
-				VIRT_EVENT(u_notify->c_type));
-
-		send_otg_notify(n, VIRT_EVENT(u_notify->c_type), 1);
-		break;
-	case NOTIFY_BLOCK_TYPE_NONE:
-		if (u_notify->restricted)
-			u_notify->restricted = 0;
-		send_external_notify(EXTERNAL_NOTIFY_HOSTBLOCK_EARLY, 0);
-		send_otg_notify(n, NOTIFY_EVENT_ALL_DISABLE, 0);
-
-		usb_notify = NOTIFY_EVENT_ALL_DISABLE;
-		usb_notify_state = NOTIFY_EVENT_DISABLED;
-		store_usblog_notify(NOTIFY_EVENT,
-			(void *)&usb_notify, (void *)&usb_notify_state);
-
-		if (u_notify->skip_possible_usb) {
-			send_external_notify(EXTERNAL_NOTIFY_POSSIBLE_USB, 1);
-			u_notify->skip_possible_usb = 0;
-		}
-
-		if (!is_host_cable_block(n) && !is_client_cable_block(n)) {
-			if (u_notify->typec_status.power_role
-					== HNOTIFY_SOURCE)
-				send_otg_notify(n, NOTIFY_EVENT_DRIVE_VBUS, 1);
-			goto skip;
-		}
-
-		if (check_event_type(u_notify->c_type)
-				& NOTIFY_EVENT_NEED_HOST && n->unsupport_host)
-			goto skip;
-		unl_info("%s event=%s(%lu) enable\n", __func__,
-			event_string(VIRT_EVENT(u_notify->c_type)),
-				VIRT_EVENT(u_notify->c_type));
-		if (is_host_cable_block(n)) {
-			if (!n->auto_drive_vbus &&
-				(u_notify->typec_status.power_role
-						 == HNOTIFY_SOURCE) &&
-				check_event_type(u_notify->c_type)
-					& NOTIFY_EVENT_NEED_VBUSDRIVE) {
-				send_otg_notify(n, NOTIFY_EVENT_DRIVE_VBUS, 1);
-			}
-		} else {
-			if (u_notify->typec_status.power_role
-					== HNOTIFY_SOURCE)
-				send_otg_notify(n, NOTIFY_EVENT_DRIVE_VBUS, 1);
-		}
-		send_otg_notify(n, VIRT_EVENT(u_notify->c_type), 1);
-
-		break;
-	}
-#else /* CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION */
 	switch (disable) {
 	case NOTIFY_BLOCK_TYPE_ALL:
 		send_external_notify(EXTERNAL_NOTIFY_HOSTBLOCK_EARLY, 1);
@@ -1211,7 +1025,6 @@ static int set_notify_disable(struct usb_notify_dev *udev, int disable)
 		send_otg_notify(n, VIRT_EVENT(u_notify->c_type), 1);
 	break;
 	}
-#endif
 skip:
 	return 0;
 }
@@ -1293,81 +1106,6 @@ static int control_usb_maximum_speed(struct usb_notify_dev *udev, int speed)
 	return ret;
 }
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-static int set_notify_lock_state(struct usb_notify_dev *udev)
-{
-	struct otg_notify *n = udev->o_notify;
-	struct usb_notify *u_notify = (struct usb_notify *)(n->u_notify);
-	unsigned long reserve_state = u_notify->b_delay.reserve_state;
-	int i, noti = 0, recover = 0, reload = 0, vdm_start = 0;
-
-	unl_info("%s +\n", __func__);
-
-	notify_event_lock(u_notify, NOTIFY_EVENT_STATE);
-
-	u_notify->lock_state = udev->secure_lock;
-
-	unl_info("%s lock_state=%d\n", __func__, u_notify->lock_state);
-
-	switch (u_notify->lock_state) {
-	case USB_NOTIFY_LOCK_USB_RESTRICT:
-		unl_info("%s lock. reserve_state(%s)\n", __func__, event_string(reserve_state));
-		if (n->booting_delay_sec && reserve_state != NOTIFY_EVENT_NONE
-				&& check_event_type(reserve_state) & NOTIFY_EVENT_STATE)
-			noti = 1;
-		break;
-	case USB_NOTIFY_LOCK_USB_WORK:
-		wake_up_interruptible(&u_notify->init_delay);
-		break;
-	case USB_NOTIFY_UNLOCK:
-		wake_up_interruptible(&u_notify->init_delay);
-		for (i = 0; i < USB_GROUP_MAX; i++)
-			u_notify->secure_connect_group[i] = 0;
-		unl_info("%s host block=%d,host enable=%d,restricted=%d,allowlist_restricted=%d\n",
-			__func__,
-			is_host_cable_block(n), is_host_cable_enable(n),
-			u_notify->restricted, u_notify->allowlist_restricted);
-		if (u_notify->restricted)
-			vdm_start = 1;
-		if (is_host_cable_block(n) && u_notify->restricted) {
-			u_notify->restricted = 0;
-			recover = 1;
-		} else
-			u_notify->restricted = 0;
-		unl_info("%s is_hub_connected=%d, pd contract=%d\n",
-			__func__,
-			is_hub_connected(n), get_typec_status(n, NOTIFY_EVENT_PD_CONTRACT));
-		if (is_host_cable_enable(n) && !is_hub_connected(n)
-				&& !get_typec_status(n, NOTIFY_EVENT_PD_CONTRACT)
-				&& u_notify->allowlist_restricted)
-			reload = 1;
-		break;
-	default:
-		break;
-	} 
-
-	notify_event_unlock(u_notify, NOTIFY_EVENT_STATE);
-
-	if (noti) {
-		if (check_time_secure_restrict_cond(u_notify, reserve_state))
-			send_usb_restrict_uevent(USB_TIME_SECURE_RESTRICTED);
-	}
-
-	if (recover && is_host_cable_block(n))
-		send_otg_notify(n, VIRT_EVENT(u_notify->c_type), 1);
-
-	if (reload && is_host_cable_enable(n))
-		send_otg_notify(n, VIRT_EVENT(NOTIFY_EVENT_HOST_RELOAD), 1);
-
-	if (vdm_start) {
-		send_external_notify(EXTERNAL_NOTIFY_HOSTBLOCK_PRE, 0);
-		send_external_notify(EXTERNAL_NOTIFY_HOSTBLOCK_POST, 0);
-	}
-
-	unl_info("%s -\n", __func__);
-	return 0;
-}
-#else
 static int set_notify_lock_state(struct usb_notify_dev *udev)
 {
 	struct otg_notify *n = udev->o_notify;
@@ -1398,7 +1136,6 @@ static int set_notify_lock_state(struct usb_notify_dev *udev)
 
 	return 0;
 }
-#endif
 
 void send_usb_mdm_uevent(void)
 {
@@ -1893,73 +1630,6 @@ int usb_check_whitelist_enable_state(void)
 }
 EXPORT_SYMBOL(usb_check_whitelist_enable_state);
 
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-int usb_check_allowlist_for_lockscreen_enabled_id(struct usb_device *dev)
-{
-	int *allowlist_array;
-	struct otg_notify *o_notify;
-	struct usb_notify *u_notify;
-	int ret = USB_NOTIFY_NORESTRICT, noti = 0;
-	
-	o_notify = get_otg_notify();
-	if (o_notify == NULL) {
-		unl_err("o_notify is NULL\n");
-		return 0;
-	}
-
-	u_notify = (struct usb_notify *)(o_notify->u_notify);
-	if (u_notify == NULL) {
-		unl_err("u_notify is NULL\n");
-		return 0;
-	}
-
-	mutex_lock(&u_notify->udev.lockscreen_enabled_lock);
-	notify_event_lock(u_notify, NOTIFY_EVENT_STATE);
-	if (u_notify->lock_state == USB_NOTIFY_LOCK_USB_RESTRICT) {
-		allowlist_array = u_notify->udev.allowlist_array_lockscreen_enabled_id;
-		unl_info("%s allowlist : %s\n", __func__,
-				u_notify->udev.allowlist_str_lockscreen_enabled_id);
-		if (usb_match_any_interface_for_id(dev, allowlist_array)) {
-			unl_info("the device is matched with allowlist for lockscreen!\n");
-			ret = USB_NOTIFY_ALLOWLOST;
-			goto done;
-		} else {
-			unl_info("the device is unmatched with allowlist for lockscreen!\n");
-			noti = 1;
-			if (u_notify->allowlist_restricted < MAX_VAL)
-				u_notify->allowlist_restricted++;
-			ret = USB_NOTIFY_NOLIST;
-		}
-	}		
-done:
-	notify_event_unlock(u_notify, NOTIFY_EVENT_STATE);
-	mutex_unlock(&u_notify->udev.lockscreen_enabled_lock);
-	if (noti)
-		send_usb_restrict_uevent(USB_TIME_SECURE_RESTRICTED);
-	return ret;
-}
-EXPORT_SYMBOL(usb_check_allowlist_for_lockscreen_enabled_id);
-
-bool check_usb_restrict_lock_state(struct otg_notify *n)
-{
-	struct usb_notify *u_notify = NULL;
-
-	if (!n) {
-		unl_err("%s otg_notify is null\n", __func__);
-		return true;
-	}
-	u_notify = (struct usb_notify *)(n->u_notify);
-
-	if (!u_notify) {
-		unl_err("%s u_notify structure is null\n", __func__);
-		return true;
-	}
-
-	return (u_notify->lock_state == USB_NOTIFY_LOCK_USB_RESTRICT);
-}
-EXPORT_SYMBOL(check_usb_restrict_lock_state);
-#endif
-
 int usb_otg_restart_accessory(struct usb_device *dev)
 {
 	struct otg_notify *o_notify;
@@ -2185,10 +1855,6 @@ static void otg_notify_state(struct otg_notify *n,
 				gpio_direction_output
 					(n->redriver_en_gpio, 0);
 			host_state_notify(&u_notify->ndev, NOTIFY_HOST_REMOVE);
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-			if (!virtual)
-				u_notify->allowlist_restricted = 0;
-#endif
 		}
 		break;
 	case NOTIFY_EVENT_CHARGER:
@@ -2374,10 +2040,6 @@ static void otg_notify_state(struct otg_notify *n,
 	}
 	if (type & NOTIFY_EVENT_NEED_HOST) {
 		if (!enable) {
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-			if (!virtual)
-				u_notify->allowlist_restricted = 0;
-#endif
 			u_notify->cond_hshub = 0;
 			u_notify->cond_sshub = 0;
 			u_notify->is_device = 0;
@@ -2674,9 +2336,6 @@ void send_otg_notify(struct otg_notify *n,
 {
 	struct usb_notify *u_notify = NULL;
 	int type = 0;
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	int noti = 0;
-#endif
 
 	if (!n) {
 		unl_err("%s otg_notify is null\n", __func__);
@@ -2700,13 +2359,6 @@ void send_otg_notify(struct otg_notify *n,
 			if (u_notify) {
 				u_notify->b_delay.reserve_state =
 					(enable) ? event : NOTIFY_EVENT_NONE;
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-				if (enable && (check_event_type(event) & NOTIFY_EVENT_NEED_CLIENT))
-					wake_up_interruptible(&u_notify->init_delay);
-
-				if (u_notify->lock_state == USB_NOTIFY_LOCK_USB_RESTRICT)
-					noti = 1;
-#endif
 				unl_info("%s reserve event\n", __func__);
 			} else
 				unl_err("%s u_notify is null\n", __func__);
@@ -2725,15 +2377,6 @@ void send_otg_notify(struct otg_notify *n,
 
 before_unlock:
 	notify_event_unlock(u_notify, type);
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	if (noti) {
-		if (enable) {
-			if (check_time_secure_restrict_cond(u_notify, event))
-				send_usb_restrict_uevent(USB_TIME_SECURE_RESTRICTED);
-		} else
-			send_usb_restrict_uevent(USB_SECURE_RELEASE);
-	}
-#endif
 end:
 	return;
 }
@@ -4154,10 +3797,6 @@ int set_otg_notify(struct otg_notify *n)
 		u_notify->ws.name = "usb_notify";
 		wakeup_source_add(&u_notify->ws);
 	}
-
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-	init_waitqueue_head(&u_notify->init_delay);
-#endif
 
 	if (n->booting_delay_sec) {
 		u_notify->lock_state = USB_NOTIFY_INIT_STATE;

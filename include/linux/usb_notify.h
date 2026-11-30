@@ -257,10 +257,6 @@ extern int usb_check_whitelist_for_id(struct usb_device *dev);
 extern int usb_check_whitelist_for_serial(struct usb_device *dev);
 extern int usb_check_whitelist_for_mdm(struct usb_device *dev);
 extern int usb_check_whitelist_enable_state(void);
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-extern int usb_check_allowlist_for_lockscreen_enabled_id(struct usb_device *dev);
-extern bool check_usb_restrict_lock_state(struct otg_notify *n);
-#endif
 extern int usb_otg_restart_accessory(struct usb_device *dev);
 extern void send_otg_notify(struct otg_notify *n,
 					unsigned long event, int enable);
@@ -328,11 +324,6 @@ static inline int usb_check_whitelist_for_serial(struct usb_device *dev)
 			{return 0; }
 extern inline int usb_check_whitelist_enable_state(void)
 			{return 0; }
-#ifndef CONFIG_DISABLE_LOCKSCREEN_USB_RESTRICTION
-static inline int usb_check_allowlist_for_lockscreen_enabled_id(struct usb_device *dev)
-			{return 0; }
-static inline bool check_usb_restrict_lock_state(struct otg_notify *n) {return false; }
-#endif
 static inline int usb_otg_restart_accessory(struct usb_device *dev)
 			{return 0; }
 static inline void send_otg_notify(struct otg_notify *n,
